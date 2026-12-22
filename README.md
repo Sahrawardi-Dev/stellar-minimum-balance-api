@@ -1,18 +1,66 @@
-# Wasit starter
+# Stellar Minimum Balance API
 
-A small x402 seller on Stellar, set up for [Wasit](https://github.com/wasit-labs/wasit)'s checks on testnet and on
-mainnet. One paid route, `POST /paid`, at $0.01 a call. Start from it, then replace the route with your own service.
+A pay-per-call x402 service on Stellar that answers one question: **how much XLM must this account hold?**
+
+Every Stellar account must keep a minimum balance: two base reserves for the account itself, plus one for each
+subentry it holds (trustline, offer, signer, data entry), adjusted for sponsorship. One base reserve is 0.5 XLM. An AI agent or a bot
+that creates accounts, adds trustlines or places offers needs this number before it sends a transaction, or the
+transaction fails with an underfunded error. This service gives the number, with the formula, for $0.01 in USDC per
+call, paid over [x402](https://www.x402.org). It holds no Stellar secret key.
+
+Built from the [Wasit starter](https://github.com/wasit-labs/wasit-starter) for the *Workshop and Build a Mini Agent*
+(Wasit Labs, Stellar Indonesia), and checked with [Wasit](https://github.com/wasit-labs/wasit).
+
+## API
+
+`POST /paid` (JSON body, $0.01 a call). Without a payment it answers `402` with an x402 v2 `PAYMENT-REQUIRED` header.
+
+| Field | Required | Meaning |
+| --- | --- | --- |
+| `trustlines` | yes | Trustlines the account holds (count a liquidity-pool share trustline as 2) |
+| `offers` | yes | Open offers on the DEX |
+| `signers` | yes | Additional signers |
+| `dataEntries` | yes | Data entries (`manageData`) |
+| `sponsoring` | no | Reserves this account pays for others (default 0) |
+| `sponsored` | no | Reserves of this account paid by a sponsor, its own 2 included (default 0) |
+
+Each field is a whole number from 0. Example request and answer:
+
+```json
+{ "trustlines": 3, "offers": 2, "signers": 1, "dataEntries": 1 }
+```
+
+```json
+{
+  "subentries": 7,
+  "reserves": 9,
+  "baseReserveXlm": "0.5",
+  "minimumBalanceXlm": "4.5",
+  "formula": "(2 + 7 + 0 - 0) x 0.5 XLM",
+  "network": "stellar:testnet"
+}
+```
+
+Formula, from the Stellar docs: `(2 + subentries + sponsoring - sponsored) x base reserve`.
+
+A request the service refuses gets `400` and **is not charged**: a missing or negative count, a fraction, a number sent
+as a string, more than 1000 subentries (Stellar's limit), or `sponsored` above `2 + subentries`.
+
+Limits: the base reserve is fixed at 0.5 XLM (its value on testnet and mainnet since protocol 10). Selling liabilities
+(XLM locked in sell offers) are not included.
+
+`GET /health` is free.
 
 What is inside:
 
 | File | What it does |
 | --- | --- |
 | `server.mjs` | Creates the Express app and starts the seller. Listens on `127.0.0.1:4413` on testnet and `127.0.0.1:4414` on mainnet. |
-| `src/routes.mjs` | The routes, as an Express router with the `@x402` payment middleware: `/health`, and the paid `POST /paid`. |
+| `src/routes.mjs` | The routes, as an Express router with the `@x402` payment middleware: `/health`, and the paid `POST /paid` (the calculator). |
 | `src/settings.mjs` | Reads the network, the facilitator key and your receiving address. |
 | `wasit.config.json` | Wasit's config: a `testnet` and a `mainnet` environment, the route, and a `reject` case for X402-11. |
 | `.github/workflows/wasit.yml` | Runs Wasit in GitHub Actions: the free checks on every pull request; on a push to `main` the testnet payment checks and the read-only checks on mainnet; the paid checks on mainnet by hand only (Steps 5 to 7). |
-| `test/` | Offline tests: `npm test`. (`npm run test:template` checks the template as published; it fails once you make it yours.) |
+| `test/` | Offline tests: `npm test`. |
 
 ## The folder, before and after
 
@@ -22,11 +70,11 @@ What is inside:
 wasit-starter/
 ├── .github/workflows/wasit.yml   runs Wasit in CI (Step 5)
 ├── src/
-│   ├── routes.mjs                EDIT: the paid route, what your service sells (Step 2b)
+│   ├── routes.mjs                the paid route: the minimum balance calculator
 │   └── settings.mjs              reads the network and your receiving address
 ├── test/                         offline tests: npm test (EDIT test/routes.test.mjs when you change the route)
 ├── server.mjs                    starts the seller
-├── wasit.config.json             EDIT: your receiving address (Step 2), a valid and a refused request (Step 2b)
+├── wasit.config.json             your receiving address (Step 2), a valid and a refused request
 ├── package.json, package-lock.json, .npmrc, .gitignore, LICENSE, README.md
 └── node_modules/                 made by npm ci, not in git
 ```
@@ -77,9 +125,9 @@ The paid steps (4 and 7) have run in PowerShell 7 on macOS, not yet on Windows.
   It prints the key: do not run it while you record your screen. Keep the key in your shell. Never put it in a file
   in your repository.
 
-## Step 1: make your copy
+## Step 1: install and test
 
-Use this repository as a template (or clone it), then:
+Clone this repository, then:
 
 ```sh
 npm ci
@@ -98,89 +146,6 @@ look the address up in [Stellar Lab](https://lab.stellar.org).
 
 Until you do, the seller refuses to start and says why. That includes the first workflow run on GitHub, right after
 you create your repository: it fails until this step is pushed.
-
-## Step 2b: sell something of your own
-
-The starter sells one word. Before you run the checks, change it to a service of your own, in five small edits.
-
-**The weather below is only an example of the steps. Build your own service and sell your own data or work.** The example
-calls [Open-Meteo](https://open-meteo.com), a free weather API that needs no key. Its free tier is for non-commercial use
-only (its terms, read on 2026-12-21: no subscriptions, advertising or commercial products). So use it to learn the steps on
-testnet, and do not sell its data. For a service you really offer, use what is yours: your own data, your own
-computation, your own model and key, or a source whose licence allows resale. The ideas at the end of this step may help.
-
-1. **Decide what you sell:** the request it takes, the answer it gives, and the price. Here: a body
-   `{ "latitude": -8.65, "longitude": 115.22 }`, an answer with the temperature and the wind, $0.01 a call.
-2. **Replace the paid handler.** Open `src/routes.mjs` and replace the block under `// Paid. Replace this with what your
-   service sells` with:
-
-   ```js
-   router.post(ROUTE, express.json({ limit: "16kb" }), async (req, res) => {
-     const { latitude, longitude } = req.body ?? {};
-     if (!Number.isFinite(latitude) || !Number.isFinite(longitude) || Math.abs(latitude) > 90 || Math.abs(longitude) > 180) {
-       return res.status(400).json({ error: "latitude (-90 to 90) and longitude (-180 to 180) are required numbers" });
-     }
-     try {
-       const source = `https://api.open-meteo.com/v1/forecast?latitude=${latitude}&longitude=${longitude}&current=temperature_2m,wind_speed_10m`;
-       const upstream = await fetch(source, { signal: AbortSignal.timeout(5000) });
-       if (!upstream.ok) return res.status(502).json({ error: "the weather source did not answer" });
-       const { current } = await upstream.json();
-       return res.json({ latitude, longitude, temperatureC: current.temperature_2m, windKmh: current.wind_speed_10m, observedAt: current.time, network });
-     } catch {
-       return res.status(502).json({ error: "the weather source did not answer" });
-     }
-   });
-   ```
-
-   Two rules stay: a request your service must refuse gets a **4xx or 5xx** answer (the payment middleware settles every
-   answer below 400), and so does a failure of your source, so the buyer is not charged for an answer they did not get.
-3. **Tell Wasit what a valid and an invalid request look like.** In `wasit.config.json`, under `endpoints`, set `body` to a
-   valid request and `reject.body` to one your route must refuse:
-
-   ```json
-   "body": { "latitude": -8.65, "longitude": 115.22 },
-   "reject": { "body": { "note": "no coordinates here" }, "note": "a body without coordinates must be refused" }
-   ```
-
-4. **Update the tests.** In `test/routes.test.mjs`, put this under the imports, so the tests never call the real source:
-
-   ```js
-   const realFetch = globalThis.fetch;
-   globalThis.fetch = (input, init) =>
-     String(input).startsWith("https://api.open-meteo.com/")
-       ? Promise.resolve(Response.json({ current: { time: "2026-01-01T00:00", temperature_2m: 25, wind_speed_10m: 10 } }))
-       : realFetch(input, init);
-   ```
-
-   Then change the bodies in the tests to your request (`{ latitude: -8.65, longitude: 115.22 }` for the valid one, and
-   `{ note: "no coordinates here" }`, a latitude of 91 and a body without numbers for the refused ones) and the check on
-   the answer (`temperatureC` equal to 25). Run `npm test`; it must pass before you go on.
-5. **Look at it.** With your receiving address in the config (Step 2), start the seller with `npm start`. In another
-   terminal, a request without a payment must answer **402**:
-
-   ```sh
-   curl -i -X POST -H 'content-type: application/json' -d '{"latitude":-8.65,"longitude":115.22}' http://127.0.0.1:4413/paid
-   ```
-
-   Stop it with Ctrl+C. (On Windows, Step 3 below sends the same request and shows the 402 as `PASS X402-01`.)
-
-**More ideas for a service of your own** (none of these has been built or run here; check the licence of any source you use):
-
-- Something you compute: a unit or currency converter with your own fixed rates, a time-zone converter, a text tool
-  (word count, slug, reading time), a price calculator for something you sell.
-- Your own dataset: a lookup in a table you made (for example codes or places in your region, a glossary, a list of
-  events), where the answer is a row.
-- Your own model: a call to a language model with your own API key, with the price set above your cost. The seller
-  holds that key, so keep it in an environment variable, never in the code or the repository.
-- Public chain data you read yourself, for example from Stellar's Horizon (read its terms first), such as the latest
-  ledger or an account's balances, for a buyer that does not run a node.
-- A data source whose licence allows resale, or one you have written permission to resell.
-
-Whatever you pick, keep the two rules: a request the service must refuse, and a failure of your source, get a 4xx or 5xx
-answer, so the buyer is not charged for nothing.
-
-Then go on with the checks. `npm run test:template` checks the template as published and fails once you have made it
-yours.
 
 ## Step 3: the free checks (no payment)
 
@@ -392,7 +357,7 @@ seller (an `https://` address): it starts no service on mainnet.
    `main` only, yourself as a required reviewer, and the environment secret `WASIT_MAINNET_PAYER_SECRET` (the payer
    of item 1). Never put this key in a repository secret.
 4. **Warm up the seller** with one request, so a cold start does not make the job stop at "Invalid payment required response":
-   `curl -s -X POST -H 'content-type: application/json' -d '{"topic":"stellar"}' https://your-seller.example.com/paid` must answer 402.
+   `curl -s -X POST -H 'content-type: application/json' -d '{"trustlines":1,"offers":0,"signers":0,"dataEntries":0}' https://your-seller.example.com/paid` must answer 402.
    Then **run it**: Actions, Wasit, Run workflow, branch `main`, `mainnet-paid` (and the environment name, if not
    `mainnet-deployed`). Approve the job when GitHub asks. The run ledger is uploaded as the artifact
    `wasit-mainnet-ledger`: it holds no key, and it holds the payer's address and balances.
@@ -481,60 +446,19 @@ operate.
 
 ## What was tested
 
-On 2026-12-11, with Wasit 0.8.0 (npm), on macOS, on our own copy of this seller on `127.0.0.1`.
+On 2026-12-21, on Windows 11 with Node 24 and Windows PowerShell 5.1:
 
-On Stellar testnet, with test funds:
+- `npm test`: 37 tests pass, among them the calculator against a stand-in facilitator: valid requests are answered
+  and settled once; every refused request (see [API](#api)) is verified and not settled.
 
-- `npm test`: 29 tests pass, among them the paid route against a stand-in facilitator: a valid request is settled
-  once; the reject case, an empty topic, a body that is not JSON and a body over 16 KB are verified and not settled.
-  `npm run test:template`: 5 pass. `npm audit`: 0 vulnerabilities.
-- `wasit run --read-only --start` without a key (public facilitator): X402-01 to X402-05 pass.
-- The same with an OpenZeppelin testnet key: X402-01 to X402-05 pass.
-- The paid run through the OpenZeppelin testnet facilitator, four times (the last on these files): X402-01 to
-  X402-11 pass, in about two minutes each. Each run settled one payment of 0.01 USDC, with the fee paid by the
-  facilitator, read back on Horizon testnet.
-- The template as shipped: the seller refuses the placeholder address, and the run stops with exit 2.
-- The seller deployed on Vercel from these files, through the public facilitator: `wasit run` against its `https://`
-  address, X402-01 to X402-11 pass, one settlement of 0.01 USDC read back on Horizon testnet.
-- The workflow in [a repository made from this template](https://github.com/dzakwannajmi/hackathon-starter-test):
-  the first run stops at the placeholder address; after Step 2, the runs on a push and on
-  [a pull request](https://github.com/dzakwannajmi/hackathon-starter-test/pull/1) pass X402-01 to X402-05 and Wasit
-  writes its report on the pull request.
+On 2026-12-22, on the same machine, with Wasit 0.8.0 on Stellar testnet (test funds only):
 
-On Stellar mainnet, with real funds, following Step 6 (18:14 UTC, on commit `dc06db1`; the routes have moved since):
+- `wasit run --read-only --start`: X402-01 to X402-05 pass.
+- `wasit run --start`: X402-01 to X402-11 pass. X402-06 settled one payment of 0.01 USDC:
+  [the transaction](https://stellar.expert/explorer/testnet/tx/f33d473b667ae789b851d213183106c4b2af32a7023cd1541303ae3ae5b10750).
 
-- `wasit run --dry-run --env mainnet`: the plan, at most $0.045 of the $1 cap, nothing signed.
-- `wasit run --mainnet --env mainnet --ledger-dir ./ledgers`: X402-01 to X402-11 pass, `Ledger: consistent`, exit 0.
-  X402-06 settled one payment of 0.01 USDC from the payer to `payTo`, with the fee paid by the facilitator:
-  [the transaction](https://stellar.expert/explorer/public/tx/5fa0aa817f5462f10b9a9c73ddad264f612a6cdd6b03e488f219d0e1555a8084),
-  read back on public Horizon. The payer's USDC went down by exactly 0.01 and its XLM did not move.
-
-On 2026-12-15, with Wasit 0.8.0 (npm) and the Wasit v0.8.0 Action, in [a repository made from this template](https://github.com/dzakwannajmi/hackathon-starter-test):
-
-- From the terminal, on testnet: the paid run (`wasit run --start`) passes X402-01 to X402-11, with a testnet-only payer.
-- From the terminal, on mainnet, read-only: `wasit run --read-only --env mainnet` against the seller on
-  `127.0.0.1:4414` passes X402-01 to X402-05; nothing was signed.
-- In CI, on a pull request ([example](https://github.com/dzakwannajmi/hackathon-starter-test/pull/3)): the job "Wasit (testnet)"
-  and the check "Wasit conformance" pass; the two mainnet jobs are skipped, by design.
-- In CI, started by hand (`testnet-full`, [run](https://github.com/dzakwannajmi/hackathon-starter-test/actions/runs/49590858907)):
-  "Wasit (testnet)" runs the payment tier and X402-01 to X402-11 pass.
-- In CI, started by hand (`mainnet-read-only`, [run](https://github.com/dzakwannajmi/hackathon-starter-test/actions/runs/49593587309)):
-  "Wasit (mainnet, read-only)" starts the seller on Stellar mainnet in the job and X402-01 to X402-05 pass. An earlier
-  run with a wrong facilitator key stopped at the seller with the facilitator's 401, and nothing else ran.
-
-- In CI, started by hand (`mainnet-paid`, environment `wasit-mainnet`, a seller deployed on Vercel on Stellar mainnet,
-  [run](https://github.com/dzakwannajmi/starter-clean-test/actions/runs/49605163436)): X402-01 to X402-11 pass,
-  `Ledger: consistent`, and the payer's USDC went down by exactly 0.01. X402-06 settled one payment:
-  [the transaction](https://stellar.expert/explorer/public/tx/a274fa20949baf2bc1481c3c817d97a5d8062cc1498b19a6deafa7ee98e6f138). The first attempt (run 49604536081) was refused before
-  anything was signed, with "Invalid payment required response", while the deployed seller was cold; the second, after
-  a request to warm it up, passed. Warm up a seller on Vercel with one request to `/paid` before you start the job.
-
-On 2026-12-15 and 16, in a second repository made from this template without any file changed but the two receiving
-addresses ([starter-clean-test](https://github.com/dzakwannajmi/starter-clean-test)): the terminal runs on testnet and on
-mainnet (read-only and paid) and the CI runs above passed again.
-
-Not yet run with this template: the free checks on mainnet with a receiving address that has never been funded;
-Windows.
+The checks on Stellar mainnet have not been run yet. The starter's own test history
+is in [its README](https://github.com/wasit-labs/wasit-starter#what-was-tested).
 
 ## License
 

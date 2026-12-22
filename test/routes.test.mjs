@@ -77,21 +77,43 @@ for (const network of ["stellar:testnet", "stellar:pubnet"]) {
   });
 }
 
+const counts = { trustlines: 1, offers: 0, signers: 0, dataEntries: 0 };
+
 test("a valid request with a payment is answered 200 and settled once", async () => {
   await withSeller("stellar:testnet", async ({ url, facilitator }) => {
-    const response = await pay(url, await challenge(url), JSON.stringify({ topic: "stellar" }));
+    const response = await pay(url, await challenge(url), JSON.stringify(counts));
     assert.equal(response.status, 200);
-    assert.equal((await response.json()).topic, "stellar");
+    assert.equal((await response.json()).minimumBalanceXlm, "1.5");
     assert.deepEqual(facilitator.calls, { verify: 1, settle: 1 });
   });
 });
 
+const answers = [
+  ["a new account", { trustlines: 0, offers: 0, signers: 0, dataEntries: 0 }, "1", 2],
+  ["3 trustlines, 2 offers, 1 signer, 1 data entry", { trustlines: 3, offers: 2, signers: 1, dataEntries: 1 }, "4.5", 9],
+  ["sponsoring 2 entries", { ...counts, sponsoring: 2 }, "2.5", 5],
+  ["account and trustline sponsored by another", { ...counts, sponsored: 3 }, "0", 0],
+];
+for (const [what, body, xlm, reserves] of answers) {
+  test(`minimum balance: ${what} needs ${xlm} XLM`, async () => {
+    await withSeller("stellar:testnet", async ({ url }) => {
+      const answer = await (await pay(url, await challenge(url), JSON.stringify(body))).json();
+      assert.equal(answer.minimumBalanceXlm, xlm);
+      assert.equal(answer.reserves, reserves);
+    });
+  });
+}
+
 const refused = [
-  ["the reject case (no topic)", JSON.stringify({ note: "no topic here" }), "application/json", 400],
-  ["an empty topic", JSON.stringify({ topic: "  " }), "application/json", 400],
+  ["the reject case (no counts)", JSON.stringify({ note: "no counts here" }), "application/json", 400],
+  ["a negative count", JSON.stringify({ ...counts, offers: -1 }), "application/json", 400],
+  ["a fractional count", JSON.stringify({ ...counts, signers: 1.5 }), "application/json", 400],
+  ["a count sent as a string", JSON.stringify({ ...counts, trustlines: "1" }), "application/json", 400],
+  ["more than 1000 subentries", JSON.stringify({ ...counts, trustlines: 1001 }), "application/json", 400],
+  ["more sponsored than the account holds", JSON.stringify({ ...counts, sponsored: 4 }), "application/json", 400],
   ["a body that is not JSON", "{not json", "application/json", 400],
-  ["a body over 16 KB", JSON.stringify({ topic: "x".repeat(17 * 1024) }), "application/json", 413],
-  ["a body that is not sent as JSON", "topic=stellar", "application/x-www-form-urlencoded", 400],
+  ["a body over 16 KB", JSON.stringify({ ...counts, note: "x".repeat(17 * 1024) }), "application/json", 413],
+  ["a body that is not sent as JSON", "trustlines=1", "application/x-www-form-urlencoded", 400],
 ];
 for (const [what, body, contentType, status] of refused) {
   test(`${what}: refused with ${status} after the payment is verified, and not settled`, async () => {
