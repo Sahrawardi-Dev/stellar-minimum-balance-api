@@ -457,7 +457,10 @@ On 2026-12-22, on the same machine, with Wasit 0.8.0 on Stellar testnet (test fu
 - `wasit run --start`: X402-01 to X402-11 pass. X402-06 settled one payment of 0.01 USDC:
   [the transaction](https://stellar.expert/explorer/testnet/tx/f33d473b667ae789b851d213183106c4b2af32a7023cd1541303ae3ae5b10750).
 
-The checks on Stellar mainnet have not been run yet. The starter's own test history
+On 2026-12-23, on Stellar mainnet: `wasit run --read-only --env mainnet`: X402-01 to X402-05 pass; nothing was paid or
+signed. The paid checks on mainnet have not been run.
+
+The full session is in [docs/ux-session.md](docs/ux-session.md). The starter's own test history
 is in [its README](https://github.com/wasit-labs/wasit-starter#what-was-tested).
 
 ## License
