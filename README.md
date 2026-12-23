@@ -5,7 +5,7 @@ A pay-per-call x402 service on Stellar that answers one question: **how much XLM
 Every Stellar account must keep a minimum balance: two base reserves for the account itself, plus one for each
 subentry it holds (trustline, offer, signer, data entry), adjusted for sponsorship. One base reserve is 0.5 XLM. An AI agent or a bot
 that creates accounts, adds trustlines or places offers needs this number before it sends a transaction, or the
-transaction fails with an underfunded error. This service gives the number, with the formula, for $0.01 in USDC per
+network refuses it for being below the reserve (for example `CHANGE_TRUST_LOW_RESERVE`). This service gives the number, with the formula, for $0.01 in USDC per
 call, paid over [x402](https://www.x402.org). It holds no Stellar secret key.
 
 Built from the [Wasit starter](https://github.com/wasit-labs/wasit-starter) for the *Workshop and Build a Mini Agent*
